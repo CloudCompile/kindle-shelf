@@ -1,15 +1,22 @@
-import { App, ItemView, Modal, Setting, WorkspaceLeaf, setIcon } from "obsidian";
+import { App, ItemView, Modal, Setting, WorkspaceLeaf } from "obsidian";
 import type KindleShelfPlugin from "./main";
 import { Book, Series, bookPath, megabytes, pathsFor, pending, sizeOf } from "./catalog";
 import { Downloader } from "./downloader";
+import { nativeFilesystem, vaultRootPath } from "./nativeFs";
 
 export const VIEW_TYPE = "kindle-shelf";
 
+type Filter = "all" | "missing" | "here";
+
 export class ShelfView extends ItemView {
+  private known = new Map<string, number>();
+  private chosen = new Set<string>();
+  private open = new Set<string>();
+  private filter: Filter = "all";
+  private search = "";
   private status = "";
   private log: string[] = [];
   private progress = { done: 0, total: 0, bytes: 0, label: "" };
-  private chosen = new Set<string>();
   private running = false;
   private downloader: Downloader | null = null;
 
@@ -30,122 +37,210 @@ export class ShelfView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.addAction("refresh-cw", "Refresh from the library", () => void this.refresh());
     await this.render();
   }
 
   private host(): HTMLElement {
     const container = this.containerEl.children[1] as HTMLElement;
     container.empty();
-    container.addClass("kindle-shelf");
+    container.addClass("ks");
     return container;
+  }
+
+  private folder(): string {
+    return this.plugin.settings.folder.replace(/^\/+|\/+$/g, "");
+  }
+
+  private onDevice(book: Book): boolean {
+    return this.known.has(bookPath(this.folder(), book.name));
+  }
+
+  private visible(): Series[] {
+    const needle = this.search.trim().toLowerCase();
+    return this.plugin.catalog.series.filter((series) => {
+      if (needle && !`${series.title} ${series.romaji ?? ""}`.toLowerCase().includes(needle)) return false;
+      if (this.filter === "missing" && series.books.every((book) => this.onDevice(book))) return false;
+      if (this.filter === "here" && !series.books.some((book) => this.onDevice(book))) return false;
+      return true;
+    });
   }
 
   async render(): Promise<void> {
     const host = this.host();
-    const bar = host.createDiv({ cls: "ks-bar" });
-    const title = bar.createDiv({ cls: "ks-title" });
-    title.createSpan({ text: "Kindle Shelf" });
-    title.createSpan({ text: this.plugin.settings.baseUrl, cls: "ks-url" });
+    this.known = await this.plugin.existingSizes();
 
-    const actions = bar.createDiv({ cls: "ks-actions" });
-    const refresh = actions.createEl("button", { text: "Refresh" });
-    refresh.onclick = () => void this.refresh();
-    const missing = actions.createEl("button", { text: "Download missing" });
-    missing.onclick = () => void this.download(pending(this.plugin.catalog, this.known, this.plugin.settings.folder));
-    const chosen = actions.createEl("button", { text: "Download selected" });
-    chosen.onclick = () => void this.downloadSelected();
-    const remove = actions.createEl("button", { text: "Delete selected", cls: "mod-warning" });
-    remove.onclick = () => void this.deleteSelected();
-    const clear = actions.createEl("button", { text: "Clear selection" });
-    clear.onclick = () => {
-      this.chosen.clear();
+    const head = host.createDiv({ cls: "ks-head" });
+    const left = head.createDiv({ cls: "ks-headline" });
+    left.createDiv({ cls: "ks-title", text: "Kindle Shelf" });
+    const root = vaultRootPath(this.app.vault.adapter);
+    const native = nativeFilesystem();
+    const where = `${this.plugin.settings.folder || "vault root"}${native && root ? " · fast writer" : ""}`;
+    left.createDiv({ cls: "ks-sub", text: where });
+
+    const controls = head.createDiv({ cls: "ks-controls" });
+    const search = controls.createEl("input", { type: "search", placeholder: "Search series", cls: "ks-search" });
+    search.value = this.search;
+    search.oninput = () => {
+      this.search = search.value;
+      void this.render();
+      const again = this.containerEl.querySelector(".ks-search") as HTMLInputElement | null;
+      if (again) {
+        again.focus();
+        again.setSelectionRange(again.value.length, again.value.length);
+      }
+    };
+
+    const filters = controls.createDiv({ cls: "ks-filters" });
+    for (const [key, label] of [
+      ["all", "All"],
+      ["missing", "Not on device"],
+      ["here", "On device"],
+    ] as [Filter, string][]) {
+      const chip = filters.createEl("button", { text: label, cls: `ks-chip${this.filter === key ? " is-on" : ""}` });
+      chip.onclick = () => {
+        this.filter = key;
+        void this.render();
+      };
+    }
+
+    const actions = host.createDiv({ cls: "ks-actions" });
+    const missing = pending(this.plugin.catalog, this.known, this.plugin.settings.folder);
+    const missingBytes = sizeOf(missing);
+    const sendAll = actions.createEl("button", {
+      text: missing.length ? `Send everything missing (${missing.length})` : "Everything is on the device",
+      cls: "mod-cta",
+    });
+    sendAll.disabled = !missing.length || this.running;
+    sendAll.onclick = () => void this.download(missing);
+
+    const selectMissing = actions.createEl("button", { text: "Select all missing" });
+    selectMissing.onclick = () => {
+      for (const item of missing) this.chosen.add(`${item.series.key}/${item.book.name}`);
       void this.render();
     };
+
+    const sendChosen = actions.createEl("button", { text: `Download selected (${this.chosen.size})` });
+    sendChosen.disabled = !this.chosen.size || this.running;
+    sendChosen.onclick = () => void this.downloadSelected();
+
+    const removeChosen = actions.createEl("button", { text: `Delete selected (${this.chosen.size})`, cls: "mod-warning" });
+    removeChosen.disabled = !this.chosen.size || this.running;
+    removeChosen.onclick = () => void this.deleteSelected();
+
+    if (this.chosen.size) {
+      const clear = actions.createEl("button", { text: "Clear selection" });
+      clear.onclick = () => {
+        this.chosen.clear();
+        void this.render();
+      };
+    }
     if (this.running) {
-      const stop = actions.createEl("button", { text: "Stop" });
+      const stop = actions.createEl("button", { text: "Stop", cls: "mod-warning" });
       stop.onclick = () => {
         this.downloader?.cancel();
-        this.running = false;
         this.status = "stopping after this book";
         void this.render();
       };
     }
 
-    if (this.status) host.createDiv({ cls: "ks-status", text: this.status });
+    const bar = host.createDiv({ cls: "ks-progress" });
+    const track = bar.createDiv({ cls: "ks-track" });
+    const fill = track.createDiv({ cls: "ks-fill" });
+    const share = this.progress.total ? this.progress.done / this.progress.total : 0;
+    fill.style.width = `${Math.round(share * 100)}%`;
+    bar.createDiv({
+      cls: "ks-status",
+      text:
+        this.status ||
+        `${missing.length} of ${this.plugin.catalog.series.reduce((n, s) => n + s.books.length, 0)} books missing · ${megabytes(missingBytes)} to send`,
+    });
 
     if (!this.plugin.catalog.series.length) {
       host.createDiv({ cls: "ks-empty", text: "Nothing loaded yet. Press Refresh." });
       return;
     }
 
-    const sizes = this.known = await this.plugin.existingSizes();
-    const folder = this.plugin.settings.folder.replace(/^\/+|\/+$/g, "");
     const list = host.createDiv({ cls: "ks-list" });
-    for (const series of this.plugin.catalog.series) {
-      const card = list.createDiv({ cls: "ks-series" });
-      const head = card.createDiv({ cls: "ks-head" });
-      const have = series.books.filter((book) => sizes.has(`${folder ? folder + "/" : ""}${book.name.replace(/[\\/:*?"<>|]/g, "-").trim()}`)).length;
-      const label = head.createSpan({ cls: "ks-name", text: series.title });
-      head.createSpan({ cls: "ks-count", text: `${have}/${series.books.length} on device` });
-      const pick = head.createEl("button", { text: "Send series" });
-      pick.onclick = () =>
-        void this.download(
-          pending({ series: [series] }, new Map(), this.plugin.settings.folder).map((item) => ({ series, book: item.book }))
-        );
+    const shown = this.visible();
+    if (!shown.length) list.createDiv({ cls: "ks-empty", text: "No series match that." });
+
+    for (const series of shown) {
+      const here = series.books.filter((book) => this.onDevice(book)).length;
+      const pendingHere = series.books.filter((book) => !this.onDevice(book));
+      const card = list.createDiv({ cls: "ks-card" });
+
+      const row = card.createDiv({ cls: "ks-row" });
+      const toggle = row.createDiv({ cls: "ks-toggle" });
+      toggle.setText(this.open.has(series.key) ? "▾" : "▸");
+      toggle.onclick = () => {
+        if (this.open.has(series.key)) this.open.delete(series.key);
+        else this.open.add(series.key);
+        void this.render();
+      };
+
+      const name = row.createDiv({ cls: "ks-names" });
+      name.createDiv({ cls: "ks-name", text: series.title });
+      if (series.romaji) name.createDiv({ cls: "ks-romaji", text: series.romaji });
+
+      const meta = row.createDiv({ cls: "ks-meta" });
+      meta.createSpan({ text: `${here}/${series.books.length}` });
+      meta.createSpan({ text: megabytes(series.books.reduce((n, book) => n + book.size, 0)) });
+
+      const send = row.createEl("button", { cls: "ks-send", text: pendingHere.length ? `Send ${pendingHere.length}` : "Sent" });
+      send.disabled = !pendingHere.length || this.running;
+      send.onclick = () => void this.download(pendingHere.map((book) => ({ series, book })));
+
+      const pick = row.createEl("button", { cls: "ks-pick", text: this.chosen.has(`${series.key}/all`) ? "Unselect" : "Select" });
+      pick.onclick = () => {
+        const all = series.books.every((book) => this.chosen.has(`${series.key}/${book.name}`));
+        for (const book of series.books) {
+          const id = `${series.key}/${book.name}`;
+          if (all) this.chosen.delete(id);
+          else this.chosen.add(id);
+        }
+        void this.render();
+      };
+
+      if (!this.open.has(series.key)) continue;
 
       const books = card.createDiv({ cls: "ks-books" });
       for (const book of series.books) {
-        const row = books.createDiv({ cls: "ks-book" });
-        const box = row.createEl("input", { type: "checkbox" });
+        const line = books.createDiv({ cls: "ks-book" });
+        const box = line.createEl("input", { type: "checkbox" });
         const id = `${series.key}/${book.name}`;
         box.checked = this.chosen.has(id);
         box.onchange = () => {
           if (box.checked) this.chosen.add(id);
           else this.chosen.delete(id);
+          void this.render();
         };
-        row.createSpan({ text: book.name, cls: "ks-book-name" });
-        if (sizes.has(bookPath(folder, book.name))) row.createSpan({ text: "on device", cls: "ks-have" });
-        row.createSpan({ text: megabytes(book.size), cls: "ks-book-size" });
+        line.createSpan({ cls: "ks-book-name", text: book.name.replace(/\.mobi$/i, "") });
+        if (this.onDevice(book)) line.createSpan({ cls: "ks-have", text: "on device" });
+        line.createSpan({ cls: "ks-book-size", text: megabytes(book.size) });
       }
     }
 
     if (this.log.length) {
-      const logBox = host.createDiv({ cls: "ks-log" });
-      for (const line of this.log.slice(-40)) logBox.createDiv({ text: line });
+      const box = host.createDiv({ cls: "ks-log" });
+      for (const line of this.log.slice(-30)) box.createDiv({ text: line });
     }
   }
-
-  private known = new Map<string, number>();
 
   async refresh(): Promise<void> {
     this.status = "asking the library for its catalog…";
     await this.render();
     try {
       this.plugin.catalog = await this.plugin.fetchCatalog();
-      this.known = await this.plugin.existingSizes();
-      this.status = `${this.plugin.catalog.series.length} series, ${sizeOf(this.plugin.catalog.series.flatMap((s: Series) => s.books.map((book: Book) => ({ book }))))} in total`;
+      const books = this.plugin.catalog.series.reduce((n, s) => n + s.books.length, 0);
+      this.status = `${this.plugin.catalog.series.length} series · ${books} books`;
     } catch (error) {
       this.status = `could not reach the library: ${String((error as Error).message).slice(0, 160)}`;
     }
     await this.render();
   }
 
-  async downloadSelected(): Promise<void> {
-    const items: { series: Series; book: Book }[] = [];
-    for (const series of this.plugin.catalog.series) {
-      for (const book of series.books) {
-        if (this.chosen.has(`${series.key}/${book.name}`)) items.push({ series, book });
-      }
-    }
-    if (!items.length) {
-      this.status = "nothing selected";
-      await this.render();
-      return;
-    }
-    await this.download(items);
-  }
-
-  selectedItems(): { series: Series; book: Book }[] {
+  private selectedItems(): { series: Series; book: Book }[] {
     const items: { series: Series; book: Book }[] = [];
     for (const series of this.plugin.catalog.series) {
       for (const book of series.books) {
@@ -155,37 +250,30 @@ export class ShelfView extends ItemView {
     return items;
   }
 
-  /** Removes the ticked books from the device after a confirmation. */
-  async deleteSelected(): Promise<void> {
+  private makeDownloader(): Downloader {
+    return new Downloader(
+      this.app,
+      this.plugin.settings.baseUrl,
+      this.plugin.settings.folder,
+      (progress) => {
+        this.progress = progress;
+        const fill = this.containerEl.querySelector(".ks-fill") as HTMLElement | null;
+        if (fill) fill.style.width = `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%`;
+        const line = this.containerEl.querySelector(".ks-status") as HTMLElement | null;
+        if (line) line.textContent = `${progress.done}/${progress.total} · ${megabytes(progress.bytes)} · ${progress.label}`;
+      },
+      (line) => this.log.push(line)
+    );
+  }
+
+  async downloadSelected(): Promise<void> {
     const items = this.selectedItems();
     if (!items.length) {
       this.status = "nothing selected";
       await this.render();
       return;
     }
-    const folder = this.plugin.settings.folder;
-    const sizes = await this.plugin.existingSizes();
-    const present = items.filter((item) => sizes.has(bookPath(folder, item.book.name)));
-    if (!present.length) {
-      this.status = `${items.length} selected, none of them are on this device`;
-      await this.render();
-      return;
-    }
-    const hundredMegabyteSteps = present.reduce((total, item) => total + item.book.size, 0);
-    new ConfirmDelete(this.app, present.length, megabytes(hundredMegabyteSteps), async () => {
-      const downloader = new Downloader(
-        this.app,
-        this.plugin.settings.baseUrl,
-        folder,
-        () => {},
-        (line) => this.log.push(line)
-      );
-      const removed = await downloader.delete(pathsFor(present, folder));
-      this.status = `deleted ${removed} book${removed === 1 ? "" : "s"} from the device`;
-      this.known = await this.plugin.existingSizes();
-      this.chosen.clear();
-      await this.render();
-    }).open();
+    await this.download(items);
   }
 
   async download(items: { series: Series; book: Book }[]): Promise<void> {
@@ -197,41 +285,36 @@ export class ShelfView extends ItemView {
     if (this.running) return;
     this.running = true;
     this.log = [];
-    this.downloader = new Downloader(
-      this.app,
-      this.plugin.settings.baseUrl,
-      this.plugin.settings.folder,
-      (progress) => {
-        this.progress = progress;
-        this.status = `${progress.done}/${progress.total} books · ${megabytes(progress.bytes)} · ${progress.label}`;
-        const bar = this.containerEl.querySelector(".ks-status");
-        if (bar) bar.textContent = this.status;
-      },
-      (line) => {
-        this.log.push(line);
-      }
-    );
+    this.status = `sending ${items.length} books`;
+    await this.render();
+    this.downloader = this.makeDownloader();
     const started = Date.now();
     await this.downloader.run(items);
     this.running = false;
     const minutes = ((Date.now() - started) / 60000).toFixed(1);
     this.status = `${this.progress.done}/${this.progress.total} books, ${megabytes(this.progress.bytes)} in ${minutes} min`;
-    this.known = await this.plugin.existingSizes();
     this.chosen.clear();
     await this.render();
   }
 
-  /** Settings changed under us; redraw. */
-  async refreshSettings(): Promise<void> {
-    this.known = await this.plugin.existingSizes();
-    await this.render();
-  }
-
-  statusIcon(button: HTMLElement): void {
-    setIcon(button, "download");
+  async deleteSelected(): Promise<void> {
+    const items = this.selectedItems();
+    const here = items.filter((item) => this.onDevice(item.book));
+    if (!here.length) {
+      this.status = `${items.length} selected, none of them are on this device`;
+      await this.render();
+      return;
+    }
+    const bytes = here.reduce((n, item) => n + item.book.size, 0);
+    new ConfirmDelete(this.app, here.length, megabytes(bytes), async () => {
+      const downloader = this.makeDownloader();
+      const removed = await downloader.delete(pathsFor(here, this.plugin.settings.folder));
+      this.status = `deleted ${removed} book${removed === 1 ? "" : "s"}`;
+      this.chosen.clear();
+      await this.render();
+    }).open();
   }
 }
-
 
 /** Deleting books is irreversible, so it always asks first. */
 class ConfirmDelete extends Modal {
@@ -248,7 +331,7 @@ class ConfirmDelete extends Modal {
     const { contentEl } = this;
     contentEl.createEl("h2", { text: `Delete ${this.count} book${this.count === 1 ? "" : "s"}?` });
     contentEl.createEl("p", {
-      text: `${this.size} of files will be removed from this device. The library still has them, so they can be sent again later.`,
+      text: `${this.size} will be removed from this device. The library keeps its copies, so they can be sent again later.`,
     });
     new Setting(contentEl)
       .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()))

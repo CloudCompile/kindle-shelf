@@ -34,9 +34,10 @@ export default class KindleShelfPlugin extends Plugin {
     this.app.workspace.detachLeavesOfType(VIEW_TYPE);
   }
 
+  /** Opens as its own tab in the main area, not in the sidebar. */
   async activate(): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE);
-    const leaf = existing[0] ?? this.app.workspace.getRightLeaf(false);
+    const leaf = existing[0] ?? this.app.workspace.getLeaf("tab");
     if (!leaf) return;
     await leaf.setViewState({ type: VIEW_TYPE, active: true });
     if (leaf.view instanceof ShelfView) {
@@ -135,7 +136,7 @@ class ShelfSettingTab extends PluginSettingTab {
             this.plugin.settings.folder = value.trim() || DEFAULTS.folder;
             await this.plugin.saveSettings();
             const leaf = this.plugin.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
-            if (leaf?.view instanceof ShelfView) await leaf.view.refreshSettings();
+            if (leaf?.view instanceof ShelfView) await leaf.view.render();
           })
       );
   }

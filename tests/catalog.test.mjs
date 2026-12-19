@@ -5,7 +5,7 @@ import { bookPath, bookUrl, catalogUrl, megabytes, parseCatalog, pathsFor, pendi
 const raw = {
   base: "/library",
   series: [
-    { key: "neko-to-koi", title: "Tonari no Neko", books: [{ name: "Tonari no Neko - v01.mobi", size: 1048576 }] },
+    { key: "neko-to-koi", title: "I Know Nothing of Love Next Door to the Cat", romaji: "Tonari no Neko to Koi Shirazu", books: [{ name: "Tonari no Neko - v01.mobi", size: 1048576 }] },
     { key: "bad", title: "No books", books: [] },
   ],
 };
@@ -49,4 +49,11 @@ test("selections map onto the paths the device stores", () => {
   const catalog = parseCatalog(raw, "x");
   const paths = pathsFor(catalog.series[0].books.map((book) => ({ book })), "documents");
   assert.deepEqual(paths, ["documents/Tonari no Neko - v01.mobi"]);
+});
+
+test("a romaji subtitle is kept only when it adds something", () => {
+  const catalog = parseCatalog(raw, "x");
+  assert.equal(catalog.series[0].romaji, "Tonari no Neko to Koi Shirazu");
+  const same = parseCatalog({ series: [{ key: "k", title: "Same", romaji: "Same", books: [{ name: "a.mobi", size: 1 }] }] }, "x");
+  assert.equal(same.series[0].romaji, null);
 });

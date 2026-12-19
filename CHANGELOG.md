@@ -1,3 +1,13 @@
+# 0.4.0
+
+- The shelf opens as its own tab in the main workspace instead of the sidebar, so a series list has room.
+- Rebuilt UI: search across English and romaji titles, filter chips for All / Not on device / On device,
+  a progress bar with the byte count, per-series send and select buttons, and a footer status line that
+  says what is missing rather than making you count.
+- Every series carries its English title, with the romaji original underneath, from the library's own
+  `titles.json`.
+- Books remember which series are expanded, and every toggle re-renders the counters in place.
+
 # 0.3.0
 
 - Downloads arrive in 4 MiB ranges instead of one response per book. Holding a whole book in the

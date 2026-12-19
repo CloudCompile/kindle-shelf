@@ -8,6 +8,7 @@ export interface Book {
 export interface Series {
   key: string;
   title: string;
+  romaji: string | null;
   books: Book[];
 }
 
@@ -22,7 +23,7 @@ export function parseCatalog(raw: unknown, baseUrl: string): Catalog {
   if (!Array.isArray(payload.series)) throw new Error("the library sent no series list");
   const series: Series[] = [];
   for (const item of payload.series) {
-    const entry = item as { key?: unknown; title?: unknown; books?: unknown };
+    const entry = item as { key?: unknown; title?: unknown; romaji?: unknown; books?: unknown };
     if (typeof entry.key !== "string" || typeof entry.title !== "string" || !Array.isArray(entry.books)) continue;
     const books: Book[] = [];
     for (const book of entry.books) {
@@ -30,7 +31,14 @@ export function parseCatalog(raw: unknown, baseUrl: string): Catalog {
       if (typeof one.name !== "string") continue;
       books.push({ name: one.name, size: typeof one.size === "number" ? one.size : 0 });
     }
-    if (books.length) series.push({ key: entry.key, title: entry.title, books });
+    if (books.length) {
+      series.push({
+        key: entry.key,
+        title: entry.title,
+        romaji: typeof entry.romaji === "string" && entry.romaji !== entry.title ? entry.romaji : null,
+        books,
+      });
+    }
   }
   if (!series.length) throw new Error(`no series at ${baseUrl}`);
   return { series };
