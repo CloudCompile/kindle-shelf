@@ -1,3 +1,14 @@
+# 0.3.0
+
+- Downloads arrive in 4 MiB ranges instead of one response per book. Holding a whole book in the
+  WebView is what closed Obsidian on a phone with nothing in its log; now the largest thing in memory
+  is one block, and a dropped block costs that block rather than the book.
+- On Android and iOS the blocks are appended through Capacitor's Filesystem plugin, because the mobile
+  adapter rewrites the entire file on every append and a 40 MB book copied again per block is the same
+  memory spike in a different place. Everywhere else the adapter is used as before.
+- A book that fails mid-way is removed rather than left half-written, and the failure names the reason.
+- The finished size is checked against the bytes received before the book counts as saved.
+
 # 0.2.1
 
 - The catalog is fetched with Obsidian's `requestUrl` instead of the webview's `fetch`, which is bound by
