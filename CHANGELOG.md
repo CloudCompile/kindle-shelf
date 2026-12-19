@@ -1,3 +1,10 @@
+# 0.2.1
+
+- The catalog is fetched with Obsidian's `requestUrl` instead of the webview's `fetch`, which is bound by
+  CORS: on Android that surfaced as a bare "Failed to fetch" before the shelf ever loaded.
+- The error line now names what actually went wrong, including whether the library answered with a status
+  the plugin did not expect.
+
 # 0.2.0
 
 - Books already on the device carry an "on device" marker in the shelf, so the list says what is where.

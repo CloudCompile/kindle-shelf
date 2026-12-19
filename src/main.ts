@@ -1,4 +1,4 @@
-import { App, Plugin, PluginSettingTab, Setting, WorkspaceLeaf } from "obsidian";
+import { App, Notice, Plugin, PluginSettingTab, Setting, WorkspaceLeaf, requestUrl } from "obsidian";
 import { Catalog, bookPath, catalogUrl, parseCatalog } from "./catalog";
 import { Downloader } from "./downloader";
 import { VIEW_TYPE, ShelfView } from "./view";
@@ -46,10 +46,20 @@ export default class KindleShelfPlugin extends Plugin {
     this.app.workspace.revealLeaf(leaf);
   }
 
+  /**
+   * Obsidian's requestUrl, not fetch: the webview's fetch is bound by CORS and
+   * the library server sends no cross-origin headers, which shows up as the
+   * vague "Failed to fetch".
+   */
   async fetchCatalog(): Promise<Catalog> {
-    const response = await fetch(catalogUrl(this.settings.baseUrl));
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return parseCatalog(await response.json(), this.settings.baseUrl);
+    let response;
+    try {
+      response = await requestUrl({ url: catalogUrl(this.settings.baseUrl), method: "GET", throw: false });
+    } catch (error) {
+      throw new Error(`${(error as Error).message || "request failed"} — is the phone on the same network as the library?`);
+    }
+    if (response.status >= 400) throw new Error(`the library answered ${response.status}`);
+    return parseCatalog(response.json, this.settings.baseUrl);
   }
 
   async existingSizes(): Promise<Map<string, number>> {
@@ -66,7 +76,7 @@ export default class KindleShelfPlugin extends Plugin {
     const { pending } = await import("./catalog");
     const items = pending(catalog, sizes, folder);
     if (!items.length) {
-      new (await import("obsidian")).Notice("Every book in the library is already on this device.");
+      new Notice("Every book in the library is already on this device.");
       return;
     }
     const downloader = new Downloader(this.app, this.settings.baseUrl, folder, () => {}, (line) => console.log("[kindle-shelf]", line));
