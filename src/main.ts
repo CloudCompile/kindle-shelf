@@ -1,0 +1,132 @@
+import { App, Plugin, PluginSettingTab, Setting, WorkspaceLeaf } from "obsidian";
+import { Catalog, bookPath, catalogUrl, parseCatalog } from "./catalog";
+import { Downloader } from "./downloader";
+import { VIEW_TYPE, ShelfView } from "./view";
+
+export interface ShelfSettings {
+  baseUrl: string;
+  folder: string;
+}
+
+const DEFAULTS: ShelfSettings = {
+  baseUrl: "https://kindle.cjhauser.me/library",
+  folder: "documents",
+};
+
+export default class KindleShelfPlugin extends Plugin {
+  settings: ShelfSettings = { ...DEFAULTS };
+  catalog: Catalog = { series: [] };
+
+  async onload(): Promise<void> {
+    await this.loadSettings();
+
+    this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new ShelfView(leaf, this));
+
+    this.addRibbonIcon("book-open", "Kindle Shelf", () => void this.activate());
+    this.addCommand({ id: "open-shelf", name: "Open the shelf", callback: () => void this.activate() });
+    this.addCommand({ id: "send-missing", name: "Send every book this device is missing", callback: () => void this.sendMissing() });
+    this.addSettingTab(new ShelfSettingTab(this.app, this));
+
+    this.app.workspace.onLayoutReady(() => void this.activate());
+  }
+
+  onunload(): void {
+    this.app.workspace.detachLeavesOfType(VIEW_TYPE);
+  }
+
+  async activate(): Promise<void> {
+    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+    const leaf = existing[0] ?? this.app.workspace.getRightLeaf(false);
+    if (!leaf) return;
+    await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    if (leaf.view instanceof ShelfView) {
+      if (!this.catalog.series.length) await leaf.view.refresh();
+      else await leaf.view.render();
+    }
+    this.app.workspace.revealLeaf(leaf);
+  }
+
+  async fetchCatalog(): Promise<Catalog> {
+    const response = await fetch(catalogUrl(this.settings.baseUrl));
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return parseCatalog(await response.json(), this.settings.baseUrl);
+  }
+
+  async existingSizes(): Promise<Map<string, number>> {
+    const downloader = new Downloader(this.app, this.settings.baseUrl, this.settings.folder, () => {}, () => {});
+    return downloader.existing();
+  }
+
+  /** Writes whatever is missing without opening the view first. */
+  async sendMissing(): Promise<void> {
+    const catalog = await this.fetchCatalog();
+    this.catalog = catalog;
+    const sizes = await this.existingSizes();
+    const folder = this.settings.folder;
+    const { pending } = await import("./catalog");
+    const items = pending(catalog, sizes, folder);
+    if (!items.length) {
+      new (await import("obsidian")).Notice("Every book in the library is already on this device.");
+      return;
+    }
+    const downloader = new Downloader(this.app, this.settings.baseUrl, folder, () => {}, (line) => console.log("[kindle-shelf]", line));
+    await downloader.run(items);
+  }
+
+  async loadSettings(): Promise<void> {
+    const stored = (await this.loadData()) as Partial<ShelfSettings> | null;
+    this.settings = { ...DEFAULTS, ...(stored ?? {}) };
+  }
+
+  async saveSettings(): Promise<void> {
+    await this.saveData(this.settings);
+  }
+}
+
+export function describeTarget(folder: string): string {
+  return bookPath(folder, "A Book.mobi");
+}
+
+class ShelfSettingTab extends PluginSettingTab {
+  constructor(app: App, private plugin: KindleShelfPlugin) {
+    super(app, plugin);
+  }
+
+  display(): void {
+    const { containerEl } = this;
+    containerEl.empty();
+    containerEl.createEl("h2", { text: "Kindle Shelf" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "Open the Kindle's own storage as a vault (Vault switcher → Open folder as vault → pick the KINDLE drive), then send books into its documents folder.",
+    });
+
+    new Setting(containerEl)
+      .setName("Library URL")
+      .setDesc("Where the books come from.")
+      .addText((text) =>
+        text
+          .setPlaceholder(DEFAULTS.baseUrl)
+          .setValue(this.plugin.settings.baseUrl)
+          .onChange(async (value) => {
+            this.plugin.settings.baseUrl = value.trim() || DEFAULTS.baseUrl;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Folder on the device")
+      .setDesc('Where the .mobi files go, relative to the vault. On a Kindle that is "documents".')
+      .addText((text) =>
+        text
+          .setPlaceholder(DEFAULTS.folder)
+          .setValue(this.plugin.settings.folder)
+          .onChange(async (value) => {
+            this.plugin.settings.folder = value.trim() || DEFAULTS.folder;
+            await this.plugin.saveSettings();
+            const leaf = this.plugin.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
+            if (leaf?.view instanceof ShelfView) await leaf.view.refreshSettings();
+          })
+      );
+  }
+}
