@@ -1,4 +1,4 @@
-import { App, ItemView, Modal, Setting, WorkspaceLeaf } from "obsidian";
+import { App, ItemView, Modal, Notice, Setting, WorkspaceLeaf } from "obsidian";
 import type KindleShelfPlugin from "./main";
 import { Book, Series, bookPath, megabytes, pathsFor, pending, sizeOf } from "./catalog";
 import { Downloader } from "./downloader";
@@ -10,6 +10,7 @@ type Filter = "all" | "missing" | "here";
 
 export class ShelfView extends ItemView {
   private known = new Map<string, number>();
+  static announced = false;
   private scanned = false;
   private scanning = false;
   private chosen = new Set<string>();
@@ -40,9 +41,13 @@ export class ShelfView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.addAction("refresh-cw", "Refresh from the library", () => void this.refresh());
-    // Something goes into the pane before anything can fail, so an exception
-    // during the first draw is visible instead of leaving an empty tab.
-    this.paint("Kindle Shelf is loading…");
+    // A notice is the one place a message always lands, whatever the pane is
+    // doing, so it also says which build is running.
+    if (!ShelfView.announced) {
+      ShelfView.announced = true;
+      new Notice(`Kindle Shelf ${this.plugin.manifest.version} opened`);
+    }
+    this.paint(`Kindle Shelf ${this.plugin.manifest.version} is loading…`);
     await this.render();
   }
 
