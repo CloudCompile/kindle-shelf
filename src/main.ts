@@ -34,17 +34,41 @@ export default class KindleShelfPlugin extends Plugin {
     this.app.workspace.detachLeavesOfType(VIEW_TYPE);
   }
 
-  /** Opens as its own tab in the main area, not in the sidebar. */
+  /**
+   * Opens as its own tab in the main area, not in the sidebar.
+   *
+   * `getLeaf("tab")` only exists in newer releases, so the older workspace gets
+   * a plain new leaf — and any failure here is reported instead of leaving the
+   * ribbon doing nothing at all.
+   */
   async activate(): Promise<void> {
-    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE);
-    const leaf = existing[0] ?? this.app.workspace.getLeaf("tab");
-    if (!leaf) return;
-    await leaf.setViewState({ type: VIEW_TYPE, active: true });
-    if (leaf.view instanceof ShelfView) {
-      if (!this.catalog.series.length) await leaf.view.refresh();
-      else await leaf.view.render();
+    try {
+      const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+      let leaf: WorkspaceLeaf | null = existing[0] ?? null;
+      if (!leaf) {
+        try {
+          leaf = this.app.workspace.getLeaf("tab");
+        } catch {
+          leaf = this.app.workspace.getLeaf(true);
+        }
+      }
+      if (!leaf) {
+        leaf = this.app.workspace.getRightLeaf(false);
+      }
+      if (!leaf) {
+        new Notice("Kindle Shelf could not open a pane.");
+        return;
+      }
+      await leaf.setViewState({ type: VIEW_TYPE, active: true });
+      this.app.workspace.revealLeaf(leaf);
+      if (leaf.view instanceof ShelfView) {
+        if (!this.catalog.series.length) await leaf.view.refresh();
+        else await leaf.view.render();
+      }
+    } catch (error) {
+      console.error("[kindle-shelf] could not open", error);
+      new Notice(`Kindle Shelf could not open: ${String((error as Error).message).slice(0, 120)}`);
     }
-    this.app.workspace.revealLeaf(leaf);
   }
 
   /**

@@ -1,3 +1,10 @@
+# 0.4.1
+
+- Fixes the shelf refusing to open: a failure while drawing used to leave the tab blank or make the
+  ribbon do nothing. Opening now falls back from `getLeaf("tab")` to a plain leaf and then to the
+  sidebar, and any error while drawing is written into the pane with the message, so a problem is
+  readable on the phone instead of silent.
+
 # 0.4.0
 
 - The shelf opens as its own tab in the main workspace instead of the sidebar, so a series list has room.

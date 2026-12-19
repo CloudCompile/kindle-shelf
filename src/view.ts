@@ -41,6 +41,15 @@ export class ShelfView extends ItemView {
     await this.render();
   }
 
+  /** A failure to draw is shown in the pane, never swallowed into a blank tab. */
+  private failure(error: unknown): void {
+    console.error("[kindle-shelf] render failed", error);
+    const host = this.host();
+    host.createEl("h3", { text: "Kindle Shelf could not draw itself" });
+    host.createEl("pre", { text: String((error as Error)?.message ?? error).slice(0, 600), cls: "ks-error" });
+    host.createEl("p", { text: "Open the developer console for the full trace, then press Refresh here." });
+  }
+
   private host(): HTMLElement {
     const container = this.containerEl.children[1] as HTMLElement;
     container.empty();
@@ -67,6 +76,14 @@ export class ShelfView extends ItemView {
   }
 
   async render(): Promise<void> {
+    try {
+      await this.draw();
+    } catch (error) {
+      this.failure(error);
+    }
+  }
+
+  private async draw(): Promise<void> {
     const host = this.host();
     this.known = await this.plugin.existingSizes();
 
