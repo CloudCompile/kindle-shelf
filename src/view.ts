@@ -10,6 +10,8 @@ type Filter = "all" | "missing" | "here";
 
 export class ShelfView extends ItemView {
   private known = new Map<string, number>();
+  private scanned = false;
+  private scanning = false;
   private chosen = new Set<string>();
   private open = new Set<string>();
   private filter: Filter = "all";
@@ -44,14 +46,28 @@ export class ShelfView extends ItemView {
   /** A failure to draw is shown in the pane, never swallowed into a blank tab. */
   private failure(error: unknown): void {
     console.error("[kindle-shelf] render failed", error);
-    const host = this.host();
+    let host: HTMLElement | null = null;
+    try {
+      host = this.host();
+    } catch {
+      host = this.containerEl;
+    }
     host.createEl("h3", { text: "Kindle Shelf could not draw itself" });
     host.createEl("pre", { text: String((error as Error)?.message ?? error).slice(0, 600), cls: "ks-error" });
     host.createEl("p", { text: "Open the developer console for the full trace, then press Refresh here." });
   }
 
+  /**
+   * The pane's content element.
+   *
+   * `contentEl` is the documented handle, but it is missing on older builds, and
+   * a leaf constructed outside the workspace has no second child at all, so the
+   * fallbacks run most-specific first and never return undefined.
+   */
   private host(): HTMLElement {
-    const container = this.containerEl.children[1] as HTMLElement;
+    const container = (this.contentEl ??
+      (this.containerEl.children[1] as HTMLElement | undefined) ??
+      this.containerEl) as HTMLElement;
     container.empty();
     container.addClass("ks");
     return container;
@@ -85,7 +101,7 @@ export class ShelfView extends ItemView {
 
   private async draw(): Promise<void> {
     const host = this.host();
-    this.known = await this.plugin.existingSizes();
+    if (!this.scanned) void this.scan();
 
     const head = host.createDiv({ cls: "ks-head" });
     const left = head.createDiv({ cls: "ks-headline" });
@@ -170,7 +186,9 @@ export class ShelfView extends ItemView {
       cls: "ks-status",
       text:
         this.status ||
-        `${missing.length} of ${this.plugin.catalog.series.reduce((n, s) => n + s.books.length, 0)} books missing · ${megabytes(missingBytes)} to send`,
+        (this.scanned
+          ? `${missing.length} of ${this.plugin.catalog.series.reduce((n, s) => n + s.books.length, 0)} books missing · ${megabytes(missingBytes)} to send`
+          : "looking through the device for books you already have…"),
     });
 
     if (!this.plugin.catalog.series.length) {
@@ -255,6 +273,28 @@ export class ShelfView extends ItemView {
       this.status = `could not reach the library: ${String((error as Error).message).slice(0, 160)}`;
     }
     await this.render();
+  }
+
+  /**
+   * Counts what is already on the device off the draw path.
+   *
+   * Walking a vault that now holds a few hundred books is slow enough on a
+   * phone — or over the Kindle's MTP mount — that awaiting it here made the tab
+   * look like it had failed to open. The pane draws at once and fills the counts
+   * in when the walk comes back.
+   */
+  private async scan(): Promise<void> {
+    if (this.scanning) return;
+    this.scanning = true;
+    try {
+      this.known = await this.plugin.existingSizes();
+      this.scanned = true;
+    } catch (error) {
+      console.error("[kindle-shelf] could not scan the vault", error);
+    } finally {
+      this.scanning = false;
+    }
+    if (!this.running) await this.render();
   }
 
   private selectedItems(): { series: Series; book: Book }[] {

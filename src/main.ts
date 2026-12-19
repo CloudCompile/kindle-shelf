@@ -27,7 +27,9 @@ export default class KindleShelfPlugin extends Plugin {
     this.addCommand({ id: "send-missing", name: "Send every book this device is missing", callback: () => void this.sendMissing() });
     this.addSettingTab(new ShelfSettingTab(this.app, this));
 
-    this.app.workspace.onLayoutReady(() => void this.activate());
+    this.app.workspace.onLayoutReady(() => {
+      void this.activate().catch((error) => console.error("[kindle-shelf] startup open failed", error));
+    });
   }
 
   onunload(): void {
@@ -43,31 +45,55 @@ export default class KindleShelfPlugin extends Plugin {
    */
   async activate(): Promise<void> {
     try {
-      const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE);
-      let leaf: WorkspaceLeaf | null = existing[0] ?? null;
-      if (!leaf) {
-        try {
-          leaf = this.app.workspace.getLeaf("tab");
-        } catch {
-          leaf = this.app.workspace.getLeaf(true);
-        }
-      }
-      if (!leaf) {
-        leaf = this.app.workspace.getRightLeaf(false);
-      }
+      const leaf = await this.openLeaf();
       if (!leaf) {
         new Notice("Kindle Shelf could not open a pane.");
         return;
       }
-      await leaf.setViewState({ type: VIEW_TYPE, active: true });
-      this.app.workspace.revealLeaf(leaf);
-      if (leaf.view instanceof ShelfView) {
-        if (!this.catalog.series.length) await leaf.view.refresh();
-        else await leaf.view.render();
+      await this.app.workspace.revealLeaf(leaf);
+      const view = leaf.view;
+      if (view instanceof ShelfView) {
+        if (!this.catalog.series.length) await view.refresh();
+        else await view.render();
       }
     } catch (error) {
       console.error("[kindle-shelf] could not open", error);
-      new Notice(`Kindle Shelf could not open: ${String((error as Error).message).slice(0, 120)}`);
+      new Notice(`Kindle Shelf could not open: ${String((error as Error).message).slice(0, 160)}`);
+    }
+  }
+
+  /**
+   * A leaf holding the shelf, revealed and drawn.
+   *
+   * A remembered leaf can be detached, hidden in a dropped pane, or still be
+   * holding some other view, and any of those reads as "the plugin does
+   * nothing" when the ribbon is pressed. So the set-view call is retried on a
+   * brand-new main-area leaf before giving up.
+   */
+  private async openLeaf(): Promise<WorkspaceLeaf | null> {
+    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+    for (const candidate of [existing[0] ?? null, this.newLeaf()]) {
+      if (!candidate) continue;
+      try {
+        await candidate.setViewState({ type: VIEW_TYPE, active: true });
+      } catch (error) {
+        console.error("[kindle-shelf] setViewState failed", error);
+        continue;
+      }
+      if (candidate.view instanceof ShelfView) return candidate;
+    }
+    return null;
+  }
+
+  private newLeaf(): WorkspaceLeaf | null {
+    try {
+      return this.app.workspace.getLeaf("tab");
+    } catch {
+      try {
+        return this.app.workspace.getLeaf(true);
+      } catch {
+        return null;
+      }
     }
   }
 
