@@ -15,7 +15,14 @@ export class ShelfView extends ItemView {
   private scanned = false;
   private scanning = false;
   private chosen = new Set<string>();
-  private open = new Set<string>();
+  /**
+   * Series with their book list showing.
+   *
+   * Not `open`: a view has an `open()` method on its prototype, and an instance
+   * field of that name shadows it, which makes Obsidian's own leaf fail with
+   * "e.open is not a function" and leave an empty pane behind.
+   */
+  private expanded = new Set<string>();
   private filter: Filter = "all";
   private search = "";
   private status = "";
@@ -228,10 +235,10 @@ export class ShelfView extends ItemView {
 
       const row = card.createDiv({ cls: "ks-row" });
       const toggle = row.createDiv({ cls: "ks-toggle" });
-      toggle.setText(this.open.has(series.key) ? "▾" : "▸");
+      toggle.setText(this.expanded.has(series.key) ? "▾" : "▸");
       toggle.onclick = () => {
-        if (this.open.has(series.key)) this.open.delete(series.key);
-        else this.open.add(series.key);
+        if (this.expanded.has(series.key)) this.expanded.delete(series.key);
+        else this.expanded.add(series.key);
         void this.render();
       };
 
@@ -258,7 +265,7 @@ export class ShelfView extends ItemView {
         void this.render();
       };
 
-      if (!this.open.has(series.key)) continue;
+      if (!this.expanded.has(series.key)) continue;
 
       const books = card.createDiv({ cls: "ks-books" });
       for (const book of series.books) {
