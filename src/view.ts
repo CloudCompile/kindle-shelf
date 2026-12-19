@@ -40,7 +40,18 @@ export class ShelfView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.addAction("refresh-cw", "Refresh from the library", () => void this.refresh());
+    // Something goes into the pane before anything can fail, so an exception
+    // during the first draw is visible instead of leaving an empty tab.
+    this.paint("Kindle Shelf is loading…");
     await this.render();
+  }
+
+  /** Plain text straight into the pane, independent of the stylesheet. */
+  private paint(text: string): void {
+    const target = (this.contentEl ?? this.containerEl) as HTMLElement;
+    const line = target.createDiv({ text });
+    line.setCssStyles({ padding: "18px 20px", opacity: "0.75" });
+    window.setTimeout(() => line.remove(), 4000);
   }
 
   /** A failure to draw is shown in the pane, never swallowed into a blank tab. */
@@ -52,6 +63,7 @@ export class ShelfView extends ItemView {
     } catch {
       host = this.containerEl;
     }
+    host.setCssStyles({ padding: "16px 20px" });
     host.createEl("h3", { text: "Kindle Shelf could not draw itself" });
     host.createEl("pre", { text: String((error as Error)?.message ?? error).slice(0, 600), cls: "ks-error" });
     host.createEl("p", { text: "Open the developer console for the full trace, then press Refresh here." });
@@ -109,7 +121,7 @@ export class ShelfView extends ItemView {
     const root = vaultRootPath(this.app.vault.adapter);
     const native = nativeFilesystem();
     const where = `${this.plugin.settings.folder || "vault root"}${native && root ? " · fast writer" : ""}`;
-    left.createDiv({ cls: "ks-sub", text: where });
+    left.createDiv({ cls: "ks-sub", text: `${where} · kindle-shelf ${this.plugin.manifest.version}` });
 
     const controls = head.createDiv({ cls: "ks-controls" });
     const search = controls.createEl("input", { type: "search", placeholder: "Search series", cls: "ks-search" });
