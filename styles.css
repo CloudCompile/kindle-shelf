@@ -16,3 +16,5 @@
 .ks-book-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ks-book-size { font-variant-numeric: tabular-nums; }
 .ks-log { margin-top: 12px; font-size: 11px; color: var(--text-faint); font-family: var(--font-monospace); max-height: 220px; overflow: auto; }
+.ks-have { font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--background-modifier-success); color: var(--text-success); white-space: nowrap; }
+.ks-actions button.mod-warning { color: var(--text-error); border-color: var(--text-error); }

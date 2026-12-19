@@ -74,3 +74,8 @@ export function pending(catalog: Catalog, existing: Map<string, number>, folder:
 export function sizeOf(items: { book: Book }[]): number {
   return items.reduce((total, item) => total + item.book.size, 0);
 }
+
+/** The vault paths for a selection, for deleting what the device already has. */
+export function pathsFor(items: { book: Book }[], folder: string): string[] {
+  return items.map((item) => bookPath(folder, item.book.name));
+}

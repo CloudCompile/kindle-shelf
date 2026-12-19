@@ -82,6 +82,23 @@ export class Downloader {
     throw lastError ?? new Error("download failed");
   }
 
+  /** Removes books from the device, for the ones already read. */
+  async delete(paths: string[]): Promise<number> {
+    let removed = 0;
+    for (const path of paths) {
+      const target = normalizePath(path);
+      try {
+        if (await this.app.vault.adapter.exists(target)) {
+          await this.app.vault.adapter.remove(target);
+          removed++;
+        }
+      } catch (error) {
+        this.onLine(`could not delete ${target}: ${String((error as Error).message).slice(0, 100)}`);
+      }
+    }
+    return removed;
+  }
+
   private async write(path: string, buffer: ArrayBuffer): Promise<void> {
     const target = normalizePath(path);
     const existing = this.app.vault.getAbstractFileByPath(target);

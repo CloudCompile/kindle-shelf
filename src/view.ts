@@ -1,6 +1,6 @@
-import { ItemView, WorkspaceLeaf, setIcon } from "obsidian";
+import { App, ItemView, Modal, Setting, WorkspaceLeaf, setIcon } from "obsidian";
 import type KindleShelfPlugin from "./main";
-import { Book, Series, megabytes, pending, sizeOf } from "./catalog";
+import { Book, Series, bookPath, megabytes, pathsFor, pending, sizeOf } from "./catalog";
 import { Downloader } from "./downloader";
 
 export const VIEW_TYPE = "kindle-shelf";
@@ -54,6 +54,8 @@ export class ShelfView extends ItemView {
     missing.onclick = () => void this.download(pending(this.plugin.catalog, this.known, this.plugin.settings.folder));
     const chosen = actions.createEl("button", { text: "Download selected" });
     chosen.onclick = () => void this.downloadSelected();
+    const remove = actions.createEl("button", { text: "Delete selected", cls: "mod-warning" });
+    remove.onclick = () => void this.deleteSelected();
     const clear = actions.createEl("button", { text: "Clear selection" });
     clear.onclick = () => {
       this.chosen.clear();
@@ -102,6 +104,7 @@ export class ShelfView extends ItemView {
           else this.chosen.delete(id);
         };
         row.createSpan({ text: book.name, cls: "ks-book-name" });
+        if (sizes.has(bookPath(folder, book.name))) row.createSpan({ text: "on device", cls: "ks-have" });
         row.createSpan({ text: megabytes(book.size), cls: "ks-book-size" });
       }
     }
@@ -140,6 +143,49 @@ export class ShelfView extends ItemView {
       return;
     }
     await this.download(items);
+  }
+
+  selectedItems(): { series: Series; book: Book }[] {
+    const items: { series: Series; book: Book }[] = [];
+    for (const series of this.plugin.catalog.series) {
+      for (const book of series.books) {
+        if (this.chosen.has(`${series.key}/${book.name}`)) items.push({ series, book });
+      }
+    }
+    return items;
+  }
+
+  /** Removes the ticked books from the device after a confirmation. */
+  async deleteSelected(): Promise<void> {
+    const items = this.selectedItems();
+    if (!items.length) {
+      this.status = "nothing selected";
+      await this.render();
+      return;
+    }
+    const folder = this.plugin.settings.folder;
+    const sizes = await this.plugin.existingSizes();
+    const present = items.filter((item) => sizes.has(bookPath(folder, item.book.name)));
+    if (!present.length) {
+      this.status = `${items.length} selected, none of them are on this device`;
+      await this.render();
+      return;
+    }
+    const hundredMegabyteSteps = present.reduce((total, item) => total + item.book.size, 0);
+    new ConfirmDelete(this.app, present.length, megabytes(hundredMegabyteSteps), async () => {
+      const downloader = new Downloader(
+        this.app,
+        this.plugin.settings.baseUrl,
+        folder,
+        () => {},
+        (line) => this.log.push(line)
+      );
+      const removed = await downloader.delete(pathsFor(present, folder));
+      this.status = `deleted ${removed} book${removed === 1 ? "" : "s"} from the device`;
+      this.known = await this.plugin.existingSizes();
+      this.chosen.clear();
+      await this.render();
+    }).open();
   }
 
   async download(items: { series: Series; book: Book }[]): Promise<void> {
@@ -183,5 +229,41 @@ export class ShelfView extends ItemView {
 
   statusIcon(button: HTMLElement): void {
     setIcon(button, "download");
+  }
+}
+
+
+/** Deleting books is irreversible, so it always asks first. */
+class ConfirmDelete extends Modal {
+  constructor(
+    app: App,
+    private count: number,
+    private size: string,
+    private onYes: () => Promise<void>
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.createEl("h2", { text: `Delete ${this.count} book${this.count === 1 ? "" : "s"}?` });
+    contentEl.createEl("p", {
+      text: `${this.size} of files will be removed from this device. The library still has them, so they can be sent again later.`,
+    });
+    new Setting(contentEl)
+      .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()))
+      .addButton((button) =>
+        button
+          .setButtonText("Delete")
+          .setWarning()
+          .onClick(async () => {
+            this.close();
+            await this.onYes();
+          })
+      );
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
   }
 }

@@ -1,3 +1,11 @@
+# 0.2.0
+
+- Books already on the device carry an "on device" marker in the shelf, so the list says what is where.
+- **Delete selected** removes the ticked books from the device after a confirmation that names the count
+  and the space freed. The library keeps its copies, so anything deleted can be sent again.
+- Selections are shared between sending and deleting: tick the volumes you have finished and delete them,
+  tick the next series and send it.
+
 # 0.1.0
 
 First release.

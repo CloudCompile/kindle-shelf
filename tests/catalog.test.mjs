@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bookPath, bookUrl, catalogUrl, megabytes, parseCatalog, pending } from "../src/catalog.ts";
+import { bookPath, bookUrl, catalogUrl, megabytes, parseCatalog, pathsFor, pending } from "../src/catalog.ts";
 
 const raw = {
   base: "/library",
@@ -43,4 +43,10 @@ test("books already on the device at the same size are skipped", () => {
 test("sizes read the way a person reads them", () => {
   assert.equal(megabytes(1048576), "1 MB");
   assert.equal(megabytes(1610612736), "1.50 GB");
+});
+
+test("selections map onto the paths the device stores", () => {
+  const catalog = parseCatalog(raw, "x");
+  const paths = pathsFor(catalog.series[0].books.map((book) => ({ book })), "documents");
+  assert.deepEqual(paths, ["documents/Tonari no Neko - v01.mobi"]);
 });
