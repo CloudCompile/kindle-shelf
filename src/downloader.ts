@@ -27,6 +27,7 @@ const WRITE_SLICE_BYTES = 1024 * 1024;
  */
 export class Downloader {
   private cancelled = false;
+  private announced = false;
 
   constructor(
     private app: App,
@@ -150,6 +151,10 @@ export class Downloader {
 
     const filesystem = nativeFilesystem();
     const root = filesystem ? vaultRootPath(adapter) : null;
+    if (!this.announced) {
+      this.announced = true;
+      this.onLine(filesystem && root ? "writing through the platform file API" : "writing through the vault adapter");
+    }
     if (filesystem && root) {
       return new NativeWriter(filesystem, adapter, root, path);
     }
@@ -159,6 +164,7 @@ export class Downloader {
   private async ensureFolder(): Promise<void> {
     const folder = normalizePath(this.folder.replace(/^\/+|\/+$/g, ""));
     if (!folder || folder === "/") return;
+    if (!(await this.app.vault.adapter.exists(folder))) this.onLine(`creating ${folder}`);
     let at = "";
     for (const part of folder.split("/")) {
       at = at ? `${at}/${part}` : part;

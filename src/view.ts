@@ -347,7 +347,10 @@ export class ShelfView extends ItemView {
         const line = this.containerEl.querySelector(".ks-status") as HTMLElement | null;
         if (line) line.textContent = `${progress.done}/${progress.total} · ${megabytes(progress.bytes)} · ${progress.label}`;
       },
-      (line) => this.log.push(line)
+      (line) => {
+        this.log.push(line);
+        void crumb(this.app, line);
+      }
     );
   }
 
@@ -374,10 +377,22 @@ export class ShelfView extends ItemView {
     await this.render();
     this.downloader = this.makeDownloader();
     const started = Date.now();
-    await this.downloader.run(items);
-    this.running = false;
-    const minutes = ((Date.now() - started) / 60000).toFixed(1);
-    this.status = `${this.progress.done}/${this.progress.total} books, ${megabytes(this.progress.bytes)} in ${minutes} min`;
+    const folder = this.plugin.settings.folder || "the vault root";
+    await crumb(this.app, `sending ${items.length} books into ${folder}`);
+    try {
+      await this.downloader.run(items);
+      this.status = `${this.progress.done}/${this.progress.total} books, ${megabytes(this.progress.bytes)} in ${((Date.now() - started) / 60000).toFixed(1)} min`;
+      await crumb(this.app, `sent ${this.progress.done}/${this.progress.total} books, ${megabytes(this.progress.bytes)}`);
+    } catch (error) {
+      // A failure here used to vanish: the button did nothing and the pane said
+      // nothing, which reads as the download never starting at all.
+      const message = String((error as Error)?.message ?? error).slice(0, 200);
+      this.status = `could not write to ${folder}: ${message}`;
+      this.log.push(`could not write to ${folder}: ${message}`);
+      await crumb(this.app, `download failed: ${message}`);
+    } finally {
+      this.running = false;
+    }
     this.chosen.clear();
     await this.render();
   }
