@@ -1,5 +1,6 @@
 import { App, ItemView, Modal, Notice, Setting, WorkspaceLeaf } from "obsidian";
 import type KindleShelfPlugin from "./main";
+import { crumb } from "./main";
 import { Book, Series, bookPath, megabytes, pathsFor, pending, sizeOf } from "./catalog";
 import { Downloader } from "./downloader";
 import { nativeFilesystem, vaultRootPath } from "./nativeFs";
@@ -48,7 +49,9 @@ export class ShelfView extends ItemView {
       new Notice(`Kindle Shelf ${this.plugin.manifest.version} opened`);
     }
     this.paint(`Kindle Shelf ${this.plugin.manifest.version} is loading…`);
+    await crumb(this.app, "view onOpen");
     await this.render();
+    await crumb(this.app, `view drawn, ${this.containerEl.querySelectorAll(".ks-card").length} cards`);
   }
 
   /** Plain text straight into the pane, independent of the stylesheet. */
@@ -112,6 +115,7 @@ export class ShelfView extends ItemView {
     try {
       await this.draw();
     } catch (error) {
+      await crumb(this.app, `draw failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
       this.failure(error);
     }
   }

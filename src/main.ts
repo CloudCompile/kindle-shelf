@@ -3,6 +3,28 @@ import { Catalog, bookPath, catalogUrl, parseCatalog } from "./catalog";
 import { Downloader } from "./downloader";
 import { VIEW_TYPE, ShelfView } from "./view";
 
+
+/**
+ * A line in a file at the vault root.
+ *
+ * The shelf is used on a phone, where there is no developer console to read and
+ * a blank pane says nothing at all. Writing where the app is in its own startup
+ * makes the next report actionable instead of a guess.
+ */
+const LOG_PATH = "kindle-shelf-log.txt";
+
+export async function crumb(app: App, line: string): Promise<void> {
+  try {
+    const adapter = app.vault.adapter;
+    const stamp = new Date().toISOString().slice(11, 19);
+    const existing = (await adapter.exists(LOG_PATH)) ? await adapter.read(LOG_PATH) : "";
+    const kept = existing.split("\n").slice(-120).join("\n");
+    await adapter.write(LOG_PATH, `${kept}${kept && !kept.endsWith("\n") ? "\n" : ""}${stamp} ${line}\n`);
+  } catch {
+    /* a log that cannot be written is not a reason to stop opening */
+  }
+}
+
 export interface ShelfSettings {
   baseUrl: string;
   folder: string;
@@ -18,7 +40,9 @@ export default class KindleShelfPlugin extends Plugin {
   catalog: Catalog = { series: [] };
 
   async onload(): Promise<void> {
+    await crumb(this.app, `onload start, app ${this.manifest.version}`);
     await this.loadSettings();
+    await crumb(this.app, `settings: base=${this.settings.baseUrl} folder=${this.settings.folder}`);
 
     this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new ShelfView(leaf, this));
 
@@ -27,8 +51,14 @@ export default class KindleShelfPlugin extends Plugin {
     this.addCommand({ id: "send-missing", name: "Send every book this device is missing", callback: () => void this.sendMissing() });
     this.addSettingTab(new ShelfSettingTab(this.app, this));
 
+    await crumb(this.app, "registered view, ribbon and commands");
     this.app.workspace.onLayoutReady(() => {
-      void this.activate().catch((error) => console.error("[kindle-shelf] startup open failed", error));
+      void crumb(this.app, "layout ready").then(() =>
+        this.activate().catch(async (error) => {
+          console.error("[kindle-shelf] startup open failed", error);
+          await crumb(this.app, `startup open failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+        })
+      );
     });
   }
 
@@ -45,11 +75,14 @@ export default class KindleShelfPlugin extends Plugin {
    */
   async activate(): Promise<void> {
     try {
+      await crumb(this.app, "activate");
       const leaf = await this.openLeaf();
       if (!leaf) {
+        await crumb(this.app, "no leaf could hold the view");
         new Notice("Kindle Shelf could not open a pane.");
         return;
       }
+      await crumb(this.app, `leaf ready, view ${leaf.view?.getViewType?.() ?? "none"}`);
       await this.app.workspace.revealLeaf(leaf);
       const view = leaf.view;
       if (view instanceof ShelfView) {
