@@ -185,6 +185,9 @@ export class ShelfView extends ItemView {
     sendChosen.disabled = !this.chosen.size || this.running;
     sendChosen.onclick = () => void this.downloadSelected();
 
+    const verify = actions.createEl("button", { text: "Verify device" });
+    verify.onclick = () => void this.verify();
+
     const removeChosen = actions.createEl("button", { text: `Delete selected (${this.chosen.size})`, cls: "mod-warning" });
     removeChosen.disabled = !this.chosen.size || this.running;
     removeChosen.onclick = () => void this.deleteSelected();
@@ -253,6 +256,10 @@ export class ShelfView extends ItemView {
       const send = row.createEl("button", { cls: "ks-send", text: pendingHere.length ? `Send ${pendingHere.length}` : "Sent" });
       send.disabled = !pendingHere.length || this.running;
       send.onclick = () => void this.download(pendingHere.map((book) => ({ series, book })));
+
+      const resend = row.createEl("button", { cls: "ks-pick", text: "↻", attr: { "aria-label": `Send ${series.title} again, overwriting what is there` } });
+      resend.disabled = this.running;
+      resend.onclick = () => void this.download(series.books.map((book) => ({ series, book })), true);
 
       const pick = row.createEl("button", { cls: "ks-pick", text: this.chosen.has(`${series.key}/all`) ? "Unselect" : "Select" });
       pick.onclick = () => {
@@ -364,7 +371,44 @@ export class ShelfView extends ItemView {
     await this.download(items);
   }
 
-  async download(items: { series: Series; book: Book }[]): Promise<void> {
+  /**
+   * Compares what is on the device with what the library says it should be.
+   *
+   * A phone that saved a book in pieces leaves a file that looks present and
+   * opens with pages missing, so the size is the one thing worth checking.
+   */
+  async verify(): Promise<void> {
+    try {
+      this.known = await this.plugin.existingSizes();
+      this.scanned = true;
+    } catch (error) {
+      this.status = `could not read the vault: ${String((error as Error)?.message ?? error).slice(0, 120)}`;
+      await this.render();
+      return;
+    }
+    const short: string[] = [];
+    const absent: string[] = [];
+    for (const series of this.plugin.catalog.series) {
+      for (const book of series.books) {
+        const path = bookPath(this.folder(), book.name);
+        const have = this.known.get(path);
+        if (have === undefined) absent.push(book.name);
+        else if (book.size > 0 && have !== book.size) short.push(`${book.name} (${have} vs ${book.size})`);
+      }
+    }
+    this.log = [];
+    for (const line of short.slice(0, 20)) this.log.push(`incomplete: ${line}`);
+    for (const line of absent.slice(0, 20)) this.log.push(`missing: ${line}`);
+    this.status = short.length
+      ? `${short.length} books are incomplete on this device — press ↻ on those series`
+      : absent.length
+        ? `all ${this.known.size} books on this device are whole; ${absent.length} are not here yet`
+        : `every book on this device matches the library`;
+    await crumb(this.app, `verify: ${short.length} incomplete, ${absent.length} absent`);
+    await this.render();
+  }
+
+  async download(items: { series: Series; book: Book }[], force = false): Promise<void> {
     if (!items.length) {
       this.status = "everything in the library is already on this device";
       await this.render();
@@ -392,6 +436,8 @@ export class ShelfView extends ItemView {
       await crumb(this.app, `download failed: ${message}`);
     } finally {
       this.running = false;
+      this.scanned = false;
+      void this.scan();
     }
     this.chosen.clear();
     await this.render();
