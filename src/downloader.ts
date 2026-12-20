@@ -100,14 +100,19 @@ export class Downloader {
     const writer = await this.openWriter(target);
     let received = 0;
     try {
-      for (let offset = 0; book.size === 0 || offset < book.size; offset += BLOCK_BYTES) {
+      while (book.size === 0 || received < book.size) {
         if (this.cancelled) throw new Error("stopped");
-        const end = book.size === 0 ? Number.MAX_SAFE_INTEGER : Math.min(offset + BLOCK_BYTES, book.size) - 1;
-        const block = await this.readBlock(url, offset, end);
+        const start = received;
+        const end = book.size === 0 ? Number.MAX_SAFE_INTEGER : Math.min(start + BLOCK_BYTES, book.size) - 1;
+        const block = await this.readBlock(url, start, end);
         if (!block.byteLength) break;
         await writer.write(block);
         received += block.byteLength;
-        if (block.byteLength < end - offset + 1) break;
+      }
+      // A short file is worse than no file: the text arrives and the pages after
+      // it do not, so the book opens with pictures missing and looks corrupted.
+      if (book.size > 0 && received !== book.size) {
+        throw new Error(`only ${received} of ${book.size} bytes arrived`);
       }
       await writer.close(received);
     } catch (error) {
@@ -119,8 +124,9 @@ export class Downloader {
 
   /** One range of a book, with a retry so a dropped block is not a dropped book. */
   private async readBlock(url: string, start: number, end: number): Promise<Uint8Array> {
+    const wanted = end - start + 1;
     let lastError = "";
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= 4; attempt++) {
       try {
         const response = await requestUrl({
           url,
@@ -133,6 +139,10 @@ export class Downloader {
           lastError = `HTTP ${response.status}`;
         } else if (!response.arrayBuffer || response.arrayBuffer.byteLength === 0) {
           lastError = "empty response";
+        } else if (Number.isFinite(wanted) && response.arrayBuffer.byteLength < wanted) {
+          // A connection that dies mid-block arrives as a short body, not as an
+          // error. Asking again for the same range is the whole recovery.
+          lastError = `short block (${response.arrayBuffer.byteLength}/${wanted})`;
         } else {
           return new Uint8Array(response.arrayBuffer);
         }

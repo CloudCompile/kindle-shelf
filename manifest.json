@@ -1,7 +1,7 @@
 {
   "id": "kindle-shelf",
   "name": "Kindle Shelf",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "minAppVersion": "1.4.0",
   "description": "Download your manga library straight onto a Kindle that is open as this vault, so the books arrive over the cable with no browser and no file manager.",
   "author": "CJ Hauser",
