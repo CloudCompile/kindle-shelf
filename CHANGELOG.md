@@ -1,3 +1,11 @@
+# 0.6.0
+
+- Downloads run in parallel: up to five ranged blocks of a book are in flight at once and the file is
+  still assembled in order, so a book no longer spends its life waiting on one round trip at a time.
+  Books are pulled three at a time as well, which is where sending a whole series gets its speed.
+- Memory stays bounded — five blocks, not a whole book — and the phone keeps to one book and three
+  blocks so the RAM that used to close Obsidian is unchanged.
+
 # 0.4.1
 
 - Fixes the shelf refusing to open: a failure while drawing used to leave the tab blank or make the

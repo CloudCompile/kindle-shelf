@@ -1,6 +1,6 @@
 {
   "name": "kindle-shelf",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Download a manga library into a vault that lives on a Kindle",
   "main": "main.js",
   "type": "module",

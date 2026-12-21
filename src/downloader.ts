@@ -19,6 +19,22 @@ export interface Progress {
  */
 const BLOCK_BYTES = 4 * 1024 * 1024;
 
+/**
+ * How many blocks of one book are asked for at the same time.
+ *
+ * A single sequential stream spends most of its life waiting: on the round
+ * trip, on the server, on the next request. The server answers ranged requests
+ * independently, so overlapping them multiplies throughput on a high-latency
+ * link, and the block being written is always the lowest unfinished one, which
+ * keeps the peak allocation at this many blocks rather than a whole book.
+ */
+const LANE_BLOCKS_DESKTOP = 5;
+const LANE_BLOCKS_MOBILE = 3;
+
+/** Books pulled at once. The phone keeps to one: three of them is 40 MB in RAM. */
+const LANE_BOOKS_DESKTOP = 3;
+const LANE_BOOKS_MOBILE = 1;
+
 /** The platform bridge takes base64, so writes are sliced smaller still. */
 const WRITE_SLICE_BYTES = 1024 * 1024;
 
@@ -59,20 +75,28 @@ export class Downloader {
     let bytes = 0;
     const total = items.length;
     this.onProgress({ done, total, bytes, label: "starting" });
-    for (const item of items) {
-      if (this.cancelled) break;
-      const path = bookPath(this.folder, item.book.name);
-      this.onProgress({ done, total, bytes, label: item.book.name });
-      try {
-        const wrote = await this.saveOne(item.series, item.book, path);
-        done++;
-        bytes += wrote;
-        this.onLine(`saved ${path} (${megabytes(wrote)})`);
-      } catch (error) {
-        this.onLine(`failed ${item.book.name}: ${String((error as Error).message).slice(0, 140)}`);
+    const queue = [...items];
+    const mobile = Boolean(nativeFilesystem());
+    const lanes = Math.max(1, Math.min(mobile ? LANE_BOOKS_MOBILE : LANE_BOOKS_DESKTOP, queue.length));
+    const lane = async (): Promise<void> => {
+      for (;;) {
+        if (this.cancelled) return;
+        const item = queue.shift();
+        if (!item) return;
+        const path = bookPath(this.folder, item.book.name);
+        this.onProgress({ done, total, bytes, label: item.book.name });
+        try {
+          const wrote = await this.saveOne(item.series, item.book, path);
+          done++;
+          bytes += wrote;
+          this.onLine(`saved ${path} (${megabytes(wrote)})`);
+        } catch (error) {
+          this.onLine(`failed ${item.book.name}: ${String((error as Error).message).slice(0, 140)}`);
+        }
+        this.onProgress({ done, total, bytes, label: item.book.name });
       }
-      this.onProgress({ done, total, bytes, label: item.book.name });
-    }
+    };
+    await Promise.all(Array.from({ length: lanes }, () => lane()));
     this.onProgress({ done, total, bytes, label: this.cancelled ? "stopped" : "finished" });
   }
 
@@ -100,14 +124,43 @@ export class Downloader {
     const writer = await this.openWriter(target);
     let received = 0;
     try {
-      while (book.size === 0 || received < book.size) {
-        if (this.cancelled) throw new Error("stopped");
-        const start = received;
-        const end = book.size === 0 ? Number.MAX_SAFE_INTEGER : Math.min(start + BLOCK_BYTES, book.size) - 1;
-        const block = await this.readBlock(url, start, end);
-        if (!block.byteLength) break;
-        await writer.write(block);
-        received += block.byteLength;
+      if (book.size === 0) {
+        // No size to divide up, so the file is read until the server stops.
+        for (;;) {
+          if (this.cancelled) throw new Error("stopped");
+          const block = await this.readBlock(url, received, received + BLOCK_BYTES - 1);
+          if (!block.byteLength) break;
+          await writer.write(block);
+          received += block.byteLength;
+        }
+      } else {
+        const lanes = nativeFilesystem() ? LANE_BLOCKS_MOBILE : LANE_BLOCKS_DESKTOP;
+        const count = Math.ceil(book.size / BLOCK_BYTES);
+        const inFlight = new Map<number, Promise<Uint8Array>>();
+        let started = 0;
+        // Awaiting the lowest unfinished block keeps the writes in order while
+        // every other lane keeps its request open, so the file is assembled
+        // exactly as a single stream would have written it.
+        while (received < book.size) {
+          if (this.cancelled) throw new Error("stopped");
+          while (inFlight.size < lanes && started < count) {
+            const index = started++;
+            const start = index * BLOCK_BYTES;
+            const end = Math.min(start + BLOCK_BYTES, book.size) - 1;
+            inFlight.set(index, this.readBlock(url, start, end));
+          }
+          const next = Math.floor(received / BLOCK_BYTES);
+          const pending = inFlight.get(next);
+          if (!pending) {
+            if (!inFlight.size) break;
+            continue;
+          }
+          inFlight.delete(next);
+          const block = await pending;
+          if (!block.byteLength) break;
+          await writer.write(block);
+          received += block.byteLength;
+        }
       }
       // A short file is worse than no file: the text arrives and the pages after
       // it do not, so the book opens with pictures missing and looks corrupted.
